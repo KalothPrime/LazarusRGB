@@ -1,6 +1,6 @@
 # LazarusRGB
 
-> **This project was coded entirely using AI, with human testing and driving.**
+> **This project was coded entirely using AI, with human testing and steering.**
 
 **One small program to control the RGB lighting and mouse settings of a
 whole PC** — mouse, graphics card, CPU cooler and motherboard headers —
