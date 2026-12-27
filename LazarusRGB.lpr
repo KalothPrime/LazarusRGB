@@ -3,6 +3,7 @@ program LazarusRGB;
 {$mode objfpc}{$H+}
 {$apptype GUI}
 {$R openrgb-server.res}
+{$R icon.res}
 
 uses
   Classes, SysUtils, hidpp, hid, sdk, config, Interfaces, Forms, MainForm;
