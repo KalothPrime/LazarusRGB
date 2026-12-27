@@ -19,7 +19,7 @@ procedure ShutdownServer;
 
 implementation
 
-uses Process, Windows;
+uses Windows;
 
 type
   TStringArray = array of String;
@@ -31,36 +31,75 @@ begin
   Result[1] := '..\rgbtool\assets\openrgb-server.zip';
 end;
 
+// Quote one command-line argument per the MSVCRT/CommandLineToArgvW
+// rules: wrap in double quotes and escape embedded quotes (and
+// backslashes preceding them) when the arg contains a space, tab or
+// quote; empty args become "".
+function QuoteArg(const Arg: String): String;
+var
+  i, nBackslash: Integer;
+begin
+  if (Arg <> '') and (Pos(' ', Arg) = 0) and (Pos(#9, Arg) = 0) and
+     (Pos('"', Arg) = 0) then
+    Exit(Arg);
+  Result := '"';
+  nBackslash := 0;
+  for i := 1 to Length(Arg) do
+  begin
+    if Arg[i] = '\' then
+      Inc(nBackslash)
+    else
+    begin
+      if Arg[i] = '"' then
+      begin
+        Result := Result + StringOfChar('\', nBackslash * 2 + 1) + '"';
+      end
+      else
+        Result := Result + StringOfChar('\', nBackslash) + Arg[i];
+      nBackslash := 0;
+    end;
+  end;
+  Result := Result + StringOfChar('\', nBackslash * 2) + '"';
+end;
+
+// Launch a child process with CREATE_NO_WINDOW so no console is ever
+// allocated: TProcess only hides the window after creation, which
+// flashes when the parent has no console (e.g. double-clicking from
+// Explorer). CREATE_NO_WINDOW prevents the allocation entirely.
 function RunHiddenCommand(const Exe: String; const Args: array of String; Wait: Boolean): Boolean;
 var
-  P: TProcess;
+  SI: TStartupInfoW;
+  PI: TProcessInformation;
+  CmdLine: WideString;
   i: Integer;
 begin
   Result := False;
-  P := TProcess.Create(nil);
-  try
-    P.Executable := Exe;
-    for i := 0 to High(Args) do
-      P.Parameters.Add(Args[i]);
+  CmdLine := QuoteArg(Exe);
+  for i := 0 to High(Args) do
+    CmdLine := CmdLine + ' ' + QuoteArg(Args[i]);
+  FillChar(SI, SizeOf(SI), 0);
+  SI.cb := SizeOf(SI);
+  // nil application name: the first quoted token of CmdLine is used.
+  // Passing a WideString(Exe) temporary here made CreateProcessW fail
+  // with ERROR_FILE_NOT_FOUND.
+  if CreateProcessW(nil, PWideChar(CmdLine), nil, nil, False,
+    CREATE_NO_WINDOW, nil, nil, SI, PI) then
+  begin
     if Wait then
-      P.Options := [poWaitOnExit]
-    else
-      P.Options := [poDetached];
-    P.Execute;
+      WaitForSingleObject(PI.hProcess, INFINITE);
+    CloseHandle(PI.hThread);
+    CloseHandle(PI.hProcess);
     Result := True;
-  except
-    Result := False;
   end;
-  P.Free;
 end;
 
 function ExtractZip(const ZipPath, DestDir: String): Boolean;
-var
-  Args: String;
 begin
   ForceDirectories(DestDir);
-  Args := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Expand-Archive -Force ' + #39 + ZipPath + #39 + ' ' + #39 + DestDir + #39 + '"';
-  Result := RunHiddenCommand('powershell.exe', [Args], True);
+  Result := RunHiddenCommand('powershell.exe',
+    ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
+     '-Command', 'Expand-Archive -Force ' + #39 + ZipPath + #39 + ' ' +
+     #39 + DestDir + #39], True);
 end;
 
 // Write the embedded server zip (resource 1, RCDATA) to %TEMP% so
