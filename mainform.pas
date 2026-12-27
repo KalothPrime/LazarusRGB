@@ -78,6 +78,7 @@ type
     procedure BuildSettings;
     procedure BuildTray;
     procedure RefreshSettingsCombo;
+    procedure SelectComboItemByText(C: TComboBox; const ItemText: String);
     procedure BootCheckChange(Sender: TObject);
     procedure BootComboChange(Sender: TObject);
     procedure DebugCheckChange(Sender: TObject);
@@ -368,7 +369,9 @@ begin
   FProfileCombo.Parent := FLightSheet;
   FProfileCombo.Left := 10; FProfileCombo.Top := 466;
   FProfileCombo.Width := 220;
-  FProfileCombo.Text := FConfig.LastProfile;
+  // Locked dropdown: only saved profile names may be selected.
+  // RebuildProfileCombo restores the last-profile selection.
+  FProfileCombo.Style := csDropDownList;
   RebuildProfileCombo;
 
   FLoadBtn := TButton.Create(Self);
@@ -430,7 +433,9 @@ begin
   FBootCombo.Parent := FSettingsSheet;
   FBootCombo.Left := 10; FBootCombo.Top := 98;
   FBootCombo.Width := 220; FBootCombo.Height := 25;
-  FBootCombo.Text := FConfig.BootProfile;
+  // Locked dropdown: only saved profile names may be selected.
+  // RefreshSettingsCombo restores the boot-profile selection.
+  FBootCombo.Style := csDropDownList;
   FBootCombo.OnChange := @BootComboChange;
   RefreshSettingsCombo;
 
@@ -449,6 +454,26 @@ begin
   FSettingsStatus.Caption := 'Tip: the app minimises to the system tray.';
 end;
 
+procedure TMainForm.SelectComboItemByText(C: TComboBox;
+  const ItemText: String);
+var
+  i: Integer;
+begin
+  // For locked (csDropDownList) combos: select by name, or no
+  // selection (-1) when the name is empty or no longer in the list
+  // (e.g. a deleted boot/last profile). Programmatic ItemIndex
+  // changes do not fire OnChange in the LCL.
+  if not Assigned(C) then Exit;
+  C.ItemIndex := -1;
+  if ItemText = '' then Exit;
+  for i := 0 to C.Items.Count - 1 do
+    if C.Items[i] = ItemText then
+    begin
+      C.ItemIndex := i;
+      Exit;
+    end;
+end;
+
 procedure TMainForm.RefreshSettingsCombo;
 var
   i: Integer;
@@ -457,7 +482,7 @@ begin
   FBootCombo.Items.Clear;
   for i := 0 to Length(FConfig.Profiles) - 1 do
     FBootCombo.Items.Add(FConfig.Profiles[i].Name);
-  FBootCombo.Text := FConfig.BootProfile;
+  SelectComboItemByText(FBootCombo, FConfig.BootProfile);
 end;
 
 procedure TMainForm.BootCheckChange(Sender: TObject);
@@ -659,7 +684,7 @@ begin
   FBrightLabel.Caption := 'Brightness: ' + IntToStr(FBrightness);
   FPaint.Invalidate;
   FActiveLabel.Caption := 'Active profile: ' + P.Name;
-  FProfileCombo.Text := P.Name;
+  SelectComboItemByText(FProfileCombo, P.Name);
   FProfileEdit.Text := P.Name;
 end;
 
@@ -715,6 +740,7 @@ begin
   FMProfileCombo.Parent := FMouseSheet;
   FMProfileCombo.Left := 110; FMProfileCombo.Top := 72;
   FMProfileCombo.Width := 120;
+  FMProfileCombo.Style := csDropDownList;
   for I := 1 to 5 do FMProfileCombo.Items.Add('Profile ' + IntToStr(I));
   FMProfileCombo.ItemIndex := 0;
   FMProfileCombo.OnChange := @MouseSectorChange;
@@ -757,6 +783,7 @@ begin
   FMDefDpiCombo.Parent := FMouseSheet;
   FMDefDpiCombo.Left := 90; FMDefDpiCombo.Top := 148;
   FMDefDpiCombo.Width := 50;
+  FMDefDpiCombo.Style := csDropDownList;
   for I := 0 to 4 do FMDefDpiCombo.Items.Add(IntToStr(I + 1));
   FMDefDpiCombo.ItemIndex := 0;
   L := TLabel.Create(Self);
@@ -767,6 +794,7 @@ begin
   FMShiftDpiCombo.Parent := FMouseSheet;
   FMShiftDpiCombo.Left := 250; FMShiftDpiCombo.Top := 148;
   FMShiftDpiCombo.Width := 50;
+  FMShiftDpiCombo.Style := csDropDownList;
   for I := 0 to 4 do FMShiftDpiCombo.Items.Add(IntToStr(I + 1));
   FMShiftDpiCombo.ItemIndex := 0;
   L := TLabel.Create(Self);
@@ -777,6 +805,7 @@ begin
   FMRateCombo.Parent := FMouseSheet;
   FMRateCombo.Left := 400; FMRateCombo.Top := 148;
   FMRateCombo.Width := 90;
+  FMRateCombo.Style := csDropDownList;
   FMRateCombo.Items.Add('1 ms'); FMRateCombo.Items.Add('2 ms');
   FMRateCombo.Items.Add('4 ms'); FMRateCombo.Items.Add('8 ms');
   FMRateCombo.ItemIndex := 0;
@@ -793,6 +822,7 @@ begin
     FMKindCombos[I].Parent := FMouseSheet;
     FMKindCombos[I].Left := 130; FMKindCombos[I].Top := 186 + I * 28;
     FMKindCombos[I].Width := 130;
+    FMKindCombos[I].Style := csDropDownList;
     for K := 0 to 7 do FMKindCombos[I].Items.Add(KindLabels[K]);
     FMKindCombos[I].ItemIndex := 0;
     FMKindCombos[I].Tag := I;
@@ -2225,6 +2255,7 @@ begin
   FProfileCombo.Items.Clear;
   for i := 0 to Length(FConfig.Profiles) - 1 do
     FProfileCombo.Items.Add(FConfig.Profiles[i].Name);
+  SelectComboItemByText(FProfileCombo, FConfig.LastProfile);
 end;
 
 procedure TMainForm.SaveProfileClick(Sender: TObject);
@@ -2243,7 +2274,7 @@ begin
   FConfig.Save;
   RebuildProfileCombo;
   RefreshSettingsCombo;
-  FProfileCombo.Text := ProfileName;
+  // RebuildProfileCombo restores the selection from FConfig.LastProfile.
   FProfileEdit.Text := ProfileName;
   FActiveLabel.Caption := 'Active profile: ' + ProfileName;
   FStatus.Caption := 'Profile "' + ProfileName + '" saved.';
