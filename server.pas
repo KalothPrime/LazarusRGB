@@ -12,6 +12,10 @@ interface
 uses Classes, SysUtils, wsock;
 
 function EnsureServer(out ErrorMsg: String): Boolean;
+// Kill any running OpenRGB server and delete the extracted files.
+// Unconditional on exit (user request): even if the server predates
+// this app run. Best-effort; failures are ignored.
+procedure ShutdownServer;
 
 implementation
 
@@ -27,15 +31,17 @@ begin
   Result[1] := '..\rgbtool\assets\openrgb-server.zip';
 end;
 
-function RunHiddenCommand(const Exe, Args: String; Wait: Boolean): Boolean;
+function RunHiddenCommand(const Exe: String; const Args: array of String; Wait: Boolean): Boolean;
 var
   P: TProcess;
+  i: Integer;
 begin
   Result := False;
   P := TProcess.Create(nil);
   try
     P.Executable := Exe;
-    P.Parameters.Add(Args);
+    for i := 0 to High(Args) do
+      P.Parameters.Add(Args[i]);
     if Wait then
       P.Options := [poWaitOnExit]
     else
@@ -54,7 +60,7 @@ var
 begin
   ForceDirectories(DestDir);
   Args := '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "Expand-Archive -Force ' + #39 + ZipPath + #39 + ' ' + #39 + DestDir + #39 + '"';
-  Result := RunHiddenCommand('powershell.exe', Args, True);
+  Result := RunHiddenCommand('powershell.exe', [Args], True);
 end;
 
 // Write the embedded server zip (resource 1, RCDATA) to %TEMP% so
@@ -69,7 +75,10 @@ var
 begin
   Result := False;
   Res := FindResource(HInstance, MAKEINTRESOURCE(1), RT_RCDATA);
-  if Res = 0 then Exit;
+  if Res = 0 then
+  begin
+    Exit;
+  end;
   Size := SizeofResource(HInstance, Res);
   if Size <= 0 then Exit;
   Data := LoadResource(HInstance, Res);
@@ -77,15 +86,22 @@ begin
   Ptr := LockResource(Data);
   if Ptr = nil then Exit;
   try
+    // Rewrite fails if the parent directory does not exist yet
+    // (fresh %TEMP% after an exit cleanup) — create it first.
+    ForceDirectories(ExtractFileDir(ZipPath));
     AssignFile(F, ZipPath);
     Rewrite(F, 1);
     BlockWrite(F, Ptr^, Size);
     CloseFile(F);
     Result := True;
   except
-    Result := False;
+    on E: Exception do
+    begin
+      Result := False;
+    end;
   end;
 end;
+
 
 
 function EnsureServer(out ErrorMsg: String): Boolean;
@@ -95,13 +111,16 @@ var
 begin
   Result := False;
   ErrorMsg := '';
-  if PortOpen('127.0.0.1', 6742, 2) then Exit(True); // reuse existing server
+  if PortOpen('127.0.0.1', 6742, 2) then
+  begin
+    Exit(True);
+  end;
   DestDir := GetTempDir(False) + 'lazarexp\openrgb';
   ExePath := DestDir + '\OpenRGB.exe';
   if not FileExists(ExePath) then
   begin
     // Embedded zip first (single-file build); disk zip as fallback.
-    ZipPath := GetTempDir(False) + 'lazarexp\\openrgb-server.zip';
+    ZipPath := GetTempDir(False) + 'lazarexp\openrgb-server.zip';
     if ExtractEmbeddedZip(ZipPath) and ExtractZip(ZipPath, DestDir) then
     else
     begin
@@ -115,7 +134,7 @@ begin
       if ZipPath = '' then
       begin
         // Last resort: the Rust tool's extraction, if it exists.
-        ExePath := GetTempDir(False) + 'rgbtool\\openrgb\\OpenRGB.exe';
+        ExePath := GetTempDir(False) + 'rgbtool\openrgb\OpenRGB.exe';
         if not FileExists(ExePath) then
         begin
           ErrorMsg := 'OpenRGB server zip not found (expected ..\rgbtool\assets\openrgb-server.zip)';
@@ -130,7 +149,7 @@ begin
     end;
   end;
   // Launch detached; wait up to 20s for the port.
-  if not RunHiddenCommand(ExePath, '--server', False) then
+  if not RunHiddenCommand(ExePath, ['--server'], False) then
   begin
     ErrorMsg := 'Failed to launch OpenRGB.exe';
     Exit;
@@ -143,6 +162,52 @@ begin
     Inc(Waited);
   end;
   ErrorMsg := 'Server did not open port 6742 within 20s';
+end;
+
+procedure DeleteDirectoryTree(const Dir: String);
+var
+  FindData: TWin32FindData;
+  Handle: THandle;
+  Path: String;
+begin
+  if not DirectoryExists(Dir) then Exit;
+  Handle := FindFirstFile(PChar(Dir + '\*'), FindData);
+  if Handle <> INVALID_HANDLE_VALUE then
+  begin
+    repeat
+      if (FindData.cFileName <> '.') and (FindData.cFileName <> '..') then
+      begin
+        Path := Dir + '\' + FindData.cFileName;
+        if (FindData.dwFileAttributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+          DeleteDirectoryTree(Path)
+        else
+          SysUtils.DeleteFile(Path);
+      end;
+    until not FindNextFile(Handle, FindData);
+    FindClose(Handle);
+  end;
+  RemoveDir(Dir);
+end;
+
+procedure ShutdownServer;
+var
+  ZipPath, DestDir: String;
+  Tries: Integer;
+begin
+  // Kill any OpenRGB server (ours or pre-existing). Loaded DLLs stay
+  // locked until the process fully dies, so retry deletion until the
+  // directory is gone (max ~5s).
+  RunHiddenCommand('taskkill.exe', ['/IM', 'OpenRGB.exe', '/F'], True);
+  ZipPath := GetTempDir(False) + 'lazarexp\openrgb-server.zip';
+  DestDir := GetTempDir(False) + 'lazarexp\openrgb';
+  for Tries := 1 to 10 do
+  begin
+    if FileExists(ZipPath) then SysUtils.DeleteFile(ZipPath);
+    DeleteDirectoryTree(DestDir);
+    if not DirectoryExists(DestDir) then Break;
+    Sleep(500);
+  end;
+  RemoveDir(GetTempDir(False) + 'lazarexp');
 end;
 
 end.

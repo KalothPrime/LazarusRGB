@@ -84,6 +84,7 @@ type
     function AutoRunRegistered: Boolean;
     procedure SetAutoRun(TurnOn: Boolean);
     procedure WMSysCommand(var Msg: TLMSysCommand); message LM_SYSCOMMAND;
+    procedure WMDestroy(var Msg: TLMDestroy); message LM_DESTROY;
     procedure RestoreFromTray;
     procedure TrayShowClick(Sender: TObject);
     procedure TrayQuitClick(Sender: TObject);
@@ -603,6 +604,14 @@ begin
   end
   else
     DefaultHandler(Msg);
+end;
+
+procedure TMainForm.WMDestroy(var Msg: TLMDestroy);
+begin
+  // Last step before the process exits: kill any OpenRGB server and
+  // delete the extracted files. Unconditional (user request).
+  ShutdownServer;
+  inherited;
 end;
 
 // Hide/show cycles can leave child controls (labels, PaintBox, inactive

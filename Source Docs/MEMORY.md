@@ -294,6 +294,18 @@ Isolated experiment build environment (`lazarus\`), 2026-12-25:
   `%TEMP%\lazarexp\openrgb` (separate from the Rust tool's dir).
 - Phases 1–3 verified live; build/debug artifacts (`*.log`, `*.exe`, `*.a`,
   `*.o`, `*.ppu`, `bin/`, `lib/`) gitignored — see `lazarus/README.md`.
+- **Exit cleanup (2026-12-27, verified live):** `WMDestroy`
+  (mainform.pas:609-613) → `ShutdownServer` (server.pas:189-208) kills any
+  OpenRGB server (`taskkill /IM OpenRGB.exe /F`) and deletes the
+  `%TEMP%\lazarexp` extraction (retry loop, max ~5s). Unconditional —
+  even a pre-existing server is killed. Graceful close only: force-kill
+  (`Stop-Process`/TerminateProcess) bypasses WM_DESTROY. `RunHiddenCommand`
+  takes an arg array (single-string form broke `taskkill`).
+- **Extraction parent-dir bug (fixed 2026-12-27):** `ExtractEmbeddedZip`
+  must `ForceDirectories(ExtractFileDir(ZipPath))` before `Rewrite` —
+  on a fresh `%TEMP%` (after an exit cleanup) `Rewrite` throws, the
+  disk-zip fallbacks don't exist, and no server ever starts. FPC string
+  literals do not process `\\` escapes (paths use single backslash).
 - **Single-file embedding (2026-12-26):** the OpenRGB server zip is embedded
   as a Windows resource — `openrgb-server.rc` (compiled with `windres`,
   no `cpp` on this box: a Python stdin shim stands in as the preprocessor)
@@ -326,6 +338,14 @@ session; only `witness_recall("lazarexp footprint")` ran and returned `[]`.
 **No `witness_log_verdict` completed — the 9 candidates are still
 unlogged.** Next session: re-run recall/consult for each subject first,
 then log only the still-unstored ones, reporting each tool result and id.
+
+State (2026-12-27): `witness_log_verdict` returned `rejected_echo` for
+**every** attempt (5 tries, incl. after a `witness_consult` and with
+`literal: false`), so the three receipt-backed findings from this session
+were logged via `witness_remember` instead: ForceDirectories fix
+(`a79c211d712e478e`), ShutdownServer exit cleanup (`44b1d34c87c9460c`),
+FPC double-backslash quirk (`6b24b7268ed94f90`). The 9 Dec-25 candidates
+remain unlogged — no receipts available; do not log them from memory.
 
 ## open-questions
 

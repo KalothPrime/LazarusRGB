@@ -2,7 +2,7 @@
 
 > A single desktop tool to control RGB lighting on every device in the PC (mouse, GPU, CPU cooler, motherboard headers/fans) with a colour-picker wheel, hex-code input, brightness, saved profiles and all-devices sync — replacing (disabling) the current vendor apps. No animation modes: static colour only.
 
-- **Last updated:** 2026-12-26
+- **Last updated:** 2026-12-27
 - **Status:** published — v1.0 on GitHub (KalothPrime/LazarusRGB)
 - **Owner machine path:** C:\AI Projects\LazarusRGB
 - **Note:** split 2026-12-26 from the `LEDs and mouse` monorepo folder
@@ -161,6 +161,25 @@ unchanged (~1.8 MB). **Device list is dynamic** (confirmed 2026-12-26): the
 lighting tab enumerates whatever the server reports at launch
 (`REQUEST_CONTROLLER_COUNT`); nothing is pre-set, so a hardware swap
 (e.g. new GPU) appears/disappears automatically.
+
+**EXIT CLEANUP DONE + VERIFIED LIVE 2026-12-27.** On graceful close the
+app now kills any OpenRGB server and deletes the `%TEMP%\lazarexp`
+extraction: `WMDestroy` (mainform.pas:609-613) → `ShutdownServer`
+(server.pas:189-208) runs `taskkill /IM OpenRGB.exe /F` then retries
+deleting the zip + `openrgb` tree (max ~5s). Unconditional — even a
+pre-existing server is killed. `RunHiddenCommand` was refactored to take
+an arg array (single-string form broke taskkill). Verified live:
+`taskkill /PID` (WM_CLOSE) → server dead, port 6742 closed,
+`%TEMP%\lazarexp` gone. Force-kill (`Stop-Process` / TerminateProcess)
+bypasses WM_DESTROY and skips cleanup. Two latent bugs found + fixed in
+the same pass: (1) `ExtractEmbeddedZip` wrote the zip with `Rewrite`
+without creating the `%TEMP%\lazarexp` parent first — on a fresh %TEMP%
+(after an exit cleanup) extraction silently fell back to nonexistent
+disk-zip paths and no server ever started; fixed with
+`ForceDirectories(ExtractFileDir(ZipPath))`. (2) FPC string literals do
+not process `\\` escapes — the source literal with two backslashes
+produced two literal backslashes at runtime; paths now use a single
+backslash.
 
 ### 2026-12-25 — G HUB killed + mouse RGB confirmed (user request)
 
@@ -420,6 +439,14 @@ Chronological log of what has been done and decided. Keep entries short
   (exe only, no INI). Auth via `gh auth login --web` (device code; the
   password was never used). `gh auth setup-git` wired the credential
   helper before the push.
+- 2026-12-27 — **Exit cleanup + extraction fixes.** `ShutdownServer` on
+  `WMDestroy` kills any OpenRGB server and deletes `%TEMP%\lazarexp`
+  (verified live; unconditional, graceful close only). Fixed
+  `ExtractEmbeddedZip` missing-parent `ForceDirectories` and FPC
+  double-backslash path bug. Three receipt-backed findings logged to
+  Sage Witness via `witness_remember` (`witness_log_verdict` returned
+  `rejected_echo` for every attempt); the 9 Dec-25 candidates remain
+  unlogged (no receipts available).
 
 ## Next steps / plan
 
@@ -479,7 +506,8 @@ Rough priority order:
    resource, verified standalone 2026-12-26). Remaining: Phase 4
    — compare the two builds, decide, clean up. Tray-icon decision also
    open. Sage Witness consolidation: 9 approved candidate verdicts are
-   still unlogged (see MEMORY.md#sage-witness-consolidation).
+   still unlogged (see MEMORY.md#sage-witness-consolidation); 3 new
+   receipt-backed findings logged 2026-12-27 via `witness_remember`.
 
 Open questions / risks:
 
