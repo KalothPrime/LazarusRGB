@@ -74,6 +74,10 @@ written to the mouse's onboard memory.
   be: **Keep** (leave as-is), **Unassigned**, **No action**, **Mouse
   button**, **Key** (with modifier checkboxes), **Consumer** (media keys),
   **Special** (DPI cycle, profile next, …) or **Macro**.
+  - **Mouse button** — pick **L**, **R**, **M**, **Back**, or **Fwd**, or
+    type a hex button mask instead (e.g. `0x0003` = L+R). Mask bits:
+    L = 1, R = 2, M = 4, Back = 8, Fwd = 16; the `0x` (or `$`) prefix is
+    optional.
 - **Macros** — build a macro as comma-separated steps in plain words:
   `keydown a, delay 100, keyup a`. **Step help** lists every step type;
   **Scan mouse** shows what's already stored; **Write to mouse** / **Delete**
