@@ -522,6 +522,7 @@ var
   M: TMouseHidpp;
   St: TMouseStatus;
   Log: TextFile;
+  i: Integer;
 begin
   if (ParamCount >= 1) and (ParamStr(1) = '--mactest') then
   begin
@@ -605,5 +606,12 @@ begin
   Application.Title := 'RGB Tool - Lazarus experiment';
   Application.Initialize;
   Application.CreateForm(TMainForm, FM);
+  // --tray (boot autostart): don't show the form at startup. Run would
+  // otherwise call FMainForm.Show unconditionally, overriding the Hide
+  // in the form's Create. The tray icon is already visible by then.
+  if ParamCount >= 1 then
+    for i := 1 to ParamCount do
+      if ParamStr(i) = '--tray' then
+        Application.ShowMainForm := False;
   Application.Run;
 end.
