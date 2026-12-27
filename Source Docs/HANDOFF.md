@@ -447,6 +447,21 @@ Chronological log of what has been done and decided. Keep entries short
   Sage Witness via `witness_remember` (`witness_log_verdict` returned
   `rejected_echo` for every attempt); the 9 Dec-25 candidates remain
   unlogged (no receipts available).
+- 2026-12-27 — **Locked non-editable combo dropdowns.** `mainform.pas`:
+  `Style := csDropDownList` on the Mouse-tab combos (onboard profile,
+  default/shift DPI, report rate, all 11 kind combos) and on
+  `FProfileCombo` (Lighting) / `FBootCombo` (Settings), which were
+  editable `csDropDown` by default. The two profile selectors were
+  migrated from `.Text` to `ItemIndex` via a new
+  `SelectComboItemByText` helper (`RebuildProfileCombo` /
+  `RefreshSettingsCombo` restore last/boot profile by name, `-1` when
+  empty or stale). Intentionally-editable param combos (Mouse button /
+  Key — free-text hex/key parsing) and all `TEdit`s left editable.
+  Verified: `lazbuild` clean, `--hexcheck`/`--settingstest` pass, GUI
+  launch starts OpenRGB on 6742 and exits cleanly on WM_CLOSE;
+  `release\LazarusRGB.exe` synced. Pre-change backup: branch/tag
+  `backup/pre-dropdown-lock-77434aa` + `backup/` file copies.
+  Commit `25a4a96`. Local only — not pushed, no new GitHub release.
 
 ## Next steps / plan
 
