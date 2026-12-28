@@ -6,7 +6,8 @@ interface
 
 uses
   Classes, SysUtils, Forms, Controls, Graphics, StdCtrls, ExtCtrls, ComCtrls,
-  Menus, Dialogs, Registry, LMessages, Math, SyncObjs, sdk, color, config, server, hid, hidpp;
+  Menus, Dialogs, Registry, LMessages, Math, SyncObjs, sdk, color, config, server, hid, hidpp,
+  version;
 
 type
   TModeRequest = record
@@ -42,6 +43,8 @@ type
     FMKindCombos: array[0..10] of TComboBox;
     FMParamCtl: array[0..10] of TWinControl;   // param control per row
     FMModChecks: array[0..10, 0..3] of TCheckBox; // Ctrl/Shift/Alt/Win
+    FMBtnChecks: array[0..10, 0..4] of TCheckBox; // L/R/M/Back/Fwd
+    FMBtnHex: array[0..10] of TEdit;              // full-mask override
     FMMacroList: TListBox;
     FMMacroNameEdit: TEdit;
     FMacroCountLabel: TLabel;
@@ -476,6 +479,13 @@ begin
   FSettingsStatus.Left := 10; FSettingsStatus.Top := 158;
   FSettingsStatus.Width := 640; FSettingsStatus.Height := 18;
   FSettingsStatus.Caption := 'Tip: the app minimises to the system tray.';
+
+  L := TLabel.Create(Self);
+  L.Parent := FSettingsSheet;
+  L.Left := 10; L.Top := 186;
+  L.Width := 300; L.Height := 18;
+  L.Font.Color := clGray;
+  L.Caption := 'Version ' + AppVersion;
 end;
 
 procedure TMainForm.SelectComboItemByText(C: TComboBox;
@@ -1057,7 +1067,7 @@ end;
 
 procedure TMainForm.MouseKindChange(Sender: TObject);
 begin
-  // The param field adapts to the chosen kind (preset dropdown,
+  // The param field adapts to the chosen kind (button checkboxes,
   // key + modifier checkboxes, hex edit, named specials, macro list).
   BuildRowParam((Sender as TComboBox).Tag);
 end;
@@ -1141,18 +1151,37 @@ begin
       FMModChecks[I, J].Free;
       FMModChecks[I, J] := nil;
     end;
+  for J := 0 to 4 do
+    if Assigned(FMBtnChecks[I, J]) then
+    begin
+      FMBtnChecks[I, J].Free;
+      FMBtnChecks[I, J] := nil;
+    end;
+  if Assigned(FMBtnHex[I]) then
+  begin
+    FMBtnHex[I].Free;
+    FMBtnHex[I] := nil;
+  end;
   K := FMKindCombos[I].ItemIndex;
   case K of
-    3: // Mouse button: preset dropdown, hex still typeable.
+    3: // Mouse button: one checkbox per button (combinations allowed),
+       // plus a hex edit for full-mask overrides.
     begin
-      C := TComboBox.Create(Self);
-      C.Parent := FMouseSheet;
-      C.Left := 270; C.Top := 186 + I * 28;
-      C.Width := 130;
-      C.Style := csDropDown;
-      for J := 0 to 4 do C.Items.Add(MousePresetNames[J]);
-      C.ItemIndex := 0; // 'L'
-      FMParamCtl[I] := C;
+      for J := 0 to 4 do
+      begin
+        FMBtnChecks[I, J] := TCheckBox.Create(Self);
+        FMBtnChecks[I, J].Parent := FMouseSheet;
+        FMBtnChecks[I, J].Left := 270 + J * 58;
+        FMBtnChecks[I, J].Top := 186 + I * 28;
+        FMBtnChecks[I, J].Width := 54;
+        FMBtnChecks[I, J].Caption := MousePresetNames[J];
+      end;
+      FMBtnHex[I] := TEdit.Create(Self);
+      FMBtnHex[I].Parent := FMouseSheet;
+      FMBtnHex[I].Left := 570; FMBtnHex[I].Top := 186 + I * 28;
+      FMBtnHex[I].Width := 70;
+      FMBtnHex[I].Text := '';
+      FMBtnHex[I].Hint := 'Full button mask (e.g. 0003 = L+R). Leave empty to use the checkboxes.';
     end;
     4: // Key: key-name dropdown + modifier checkboxes.
     begin
@@ -1215,15 +1244,22 @@ end;
 procedure TMainForm.SetRowParamFromBinding(I: Integer; const B: TBinding);
 var
   J: Integer;
+  W: Word;
   C: TComboBox;
 begin
-  if not Assigned(FMParamCtl[I]) then Exit;
+  if (FMParamCtl[I] = nil) and (FMKindCombos[I].ItemIndex <> 3) then Exit;
   case FMKindCombos[I].ItemIndex of
     3:
-      if FMParamCtl[I] is TComboBox then
       begin
-        C := FMParamCtl[I] as TComboBox;
-        C.Text := MousePresetName(Be16(B.A, B.B));
+        W := Be16(B.A, B.B);
+        for J := 0 to 4 do
+          FMBtnChecks[I, J].Checked := (W and MousePresetUsages[J]) <> 0;
+        // Single presets leave the hex box empty; combinations or
+        // unknown bits show the full mask there.
+        if (W = 0) or (W and (W - 1) <> 0) or (W > 31) then
+          FMBtnHex[I].Text := Format('%4.4x', [W])
+        else
+          FMBtnHex[I].Text := '';
       end;
     4:
       if FMParamCtl[I] is TComboBox then
@@ -1276,25 +1312,26 @@ begin
     2: B.Kind := bkNoAction;
     3:
     begin
-      if not (FMParamCtl[I] is TComboBox) then Exit(False);
-      Hex := Trim((FMParamCtl[I] as TComboBox).Text);
       B.Kind := bkMouse;
-      // The binding stores a 16-bit button mask (hi, lo): a preset
-      // like 'L' is mask 0x0001, i.e. the low byte. Hex fallback is
-      // the full mask, matching what Load prints.
-      if MousePresetUsage(Hex) <> 0 then
+      Hex := Trim(FMBtnHex[I].Text);
+      if Hex <> '' then
       begin
-        B.A := 0;
-        B.B := MousePresetUsage(Hex);
-      end
-      else
-      begin
+        // Full-mask override (e.g. 0003 = L+R); 0x/$ prefix optional.
         if Copy(Hex, 1, 2) = '0x' then Delete(Hex, 1, 2)
         else if Copy(Hex, 1, 1) = '$' then Delete(Hex, 1, 1);
         if not TryStrToInt('$' + Hex, W) or (W < 0) or (W > $FFFF) then Exit(False);
-        B.A := Byte(W shr 8);
-        B.B := Byte(W);
+      end
+      else
+      begin
+        // Otherwise the mask is built from the checked buttons.
+        W := 0;
+        for J := 0 to 4 do
+          if FMBtnChecks[I, J].Checked then
+            W := W or MousePresetUsages[J];
+        if W = 0 then Exit(False);
       end;
+      B.A := Byte(W shr 8);
+      B.B := Byte(W);
     end;
     4:
     begin

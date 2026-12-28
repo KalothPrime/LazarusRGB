@@ -598,6 +598,18 @@ Open questions / risks:
   `Python\Python314\site-packages` (gitignored). Python itself: system
   `C:\Python314`.
 
+### Release procedure (every push of a new release)
+
+1. Bump `AppVersion` in `version.pas` (shown on the Settings tab).
+2. Rebuild both modes: `lazbuild -B --build-mode=Default LazarusRGB.lpi`
+   and `lazbuild -B --build-mode=WithTests --opt=-dWITH_TESTS LazarusRGB.lpi`.
+3. Run the five headless tests from `bin/` (each must exit 0).
+4. Copy the Default exe to `release\`, zip it as `LazarusRGB-<ver>.zip`.
+5. Commit, tag `<ver>`, `git push origin master --tags`.
+6. `gh release create <ver> --title "LazarusRGB <ver>" --notes-file <notes>
+   release\LazarusRGB-<ver>.zip` (needs `GH_CONFIG_DIR` pointing at the
+   user's GitHub CLI config; notes follow the 1.04/1.05 format).
+
 ## Structure
 
 Quick map of the important files and folders inside the project:
@@ -610,6 +622,8 @@ Quick map of the important files and folders inside the project:
 - `wsock.pas` — direct `ws2_32.dll` bindings (no WinSock unit in this FPC build)
 - `color.pas` — HSV↔RGB + hex helpers
 - `config.pas` — INI config (`LazarusRGB.ini` beside the exe)
+- `version.pas` — `AppVersion` constant, shown on the Settings tab and
+  bumped by the release procedure
 - `hid.pas` / `hidpp.pas` — raw HID bindings + HID++ 2.0 (DPI, remapping,
   onboard profiles/macros, LED bake)
 - `openrgb-server.zip` / `openrgb-server.rc` / `openrgb-server.res` — the
