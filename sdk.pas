@@ -175,6 +175,7 @@ function PackString(const S: String): TBytes;
 var
   i: Integer;
 begin
+  Result := nil;
   SetLength(Result, Length(S) + 3);
   Result[0] := Byte((Length(S) + 1) and $FF);
   Result[1] := Byte(((Length(S) + 1) shr 8) and $FF);
@@ -185,6 +186,7 @@ end;
 
 function PackRgb(C: TRgb): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 4);
   Result[0] := C.R;
   Result[1] := C.G;
@@ -284,7 +286,7 @@ begin
   Total := 0;
   while Total < Length(Data) do
   begin
-    Sent := WSSend(FSocket, Pointer(Integer(@Data[0]) + Total), Length(Data) - Total, 0);
+    Sent := WSSend(FSocket, Pointer(PtrUInt(@Data[0]) + Total), Length(Data) - Total, 0);
     if Sent <= 0 then
       raise Exception.Create('SDK: failed to send payload');
     Inc(Total, Sent);
@@ -308,7 +310,7 @@ begin
   Total := 0;
   while Total < Len do
   begin
-    Got := WSRecv(FSocket, Pointer(Integer(Buf) + Total), Len - Total, 0);
+    Got := WSRecv(FSocket, Pointer(PtrUInt(Buf) + Total), Len - Total, 0);
     if Got <= 0 then Exit(False);
     Inc(Total, Got);
   end;

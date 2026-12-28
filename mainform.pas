@@ -60,6 +60,10 @@ type
     FStartupAppliedIds: array of Integer; // device IDs already startup-applied
     FStartupDone: Boolean;
     FStartupEvent: TEvent;
+    // Held so WMDestroy can stop them before the form dies.
+    FStartupThread: TThread;
+    FSettleThread: TThread;
+    FSaveTimer: TTimer;
     FWheelBmp: TBitmap;
     FDeviceIds: array of Integer;
     FDeviceChecks: array of TCheckBox;
@@ -123,6 +127,8 @@ type
     procedure WheelMouseMove(Sender: TObject; Shift: TShiftState; X, Y: Integer);
     procedure SetFromWheelPos(X, Y: Integer);
     procedure HexExit(Sender: TObject);
+    procedure HexChanged(Sender: TObject);
+    procedure SaveTimerTick(Sender: TObject);
     procedure BrightChange(Sender: TObject);
     procedure RefreshDeviceList;
     procedure SetColorFromRgb(R, G, B: Byte);
@@ -163,6 +169,7 @@ function SendMessage(hWnd: QWord; Msg: Cardinal; wParam, lParam: Integer): Integ
   stdcall; external 'user32.dll' name 'SendMessageA';
 function ShowWindow(hWnd: QWord; nCmdShow: Integer): Boolean;
   stdcall; external 'user32.dll' name 'ShowWindow';
+function GetTickCount64: QWord; stdcall; external 'kernel32.dll' name 'GetTickCount64';
 
 type
   TStartupThread = class(TThread)
@@ -170,6 +177,7 @@ type
     FForm: TMainForm;
     FOk: Boolean;
     FErrorMsg: String;
+    FCancel: Boolean;
     procedure NotifyForm;
   protected
     procedure Execute; override;
@@ -193,13 +201,17 @@ type
 constructor TStartupThread.Create(AForm: TMainForm);
 begin
   inherited Create(False); // start immediately
+  FreeOnTerminate := True;
   FForm := AForm;
 end;
 
 procedure TStartupThread.Execute;
 begin
-  FOk := EnsureServer(FErrorMsg);
-  Synchronize(@NotifyForm);
+  FOk := EnsureServer(FErrorMsg, @FCancel);
+  // Skip the Synchronize when shutting down: posting to a dead form's
+  // message pump would block the thread forever.
+  if not Terminated then
+    Synchronize(@NotifyForm);
 end;
 
 procedure TStartupThread.NotifyForm;
@@ -216,11 +228,18 @@ end;
 
 procedure TSettleThread.Execute;
 var
-  Poll: Integer;
+  Poll, I: Integer;
 begin
   for Poll := 1 to 5 do
   begin
-    Sleep(1600);
+    // Chunked sleep so a close can interrupt within ~200 ms instead
+    // of blocking a full 1.6 s in an uninterruptible Sleep.
+    for I := 1 to 8 do
+    begin
+      if Terminated then Exit;
+      Sleep(200);
+    end;
+    if Terminated then Exit;
     Synchronize(@NotifyForm);
   end;
 end;
@@ -295,7 +314,13 @@ begin
   FDeviceChecks := nil;
 
   // Start the server in the background so the UI shows immediately.
-  TStartupThread.Create(Self);
+  FStartupThread := TStartupThread.Create(Self);
+  // Debounced INI save: colour/brightness drags fire Persist per
+  // mouse-move; writing the whole INI on every one was a save storm.
+  FSaveTimer := TTimer.Create(Self);
+  FSaveTimer.Interval := 500;
+  FSaveTimer.Enabled := False;
+  FSaveTimer.OnTimer := @SaveTimerTick;
 end;
 
 procedure TMainForm.BuildLighting;
@@ -321,6 +346,7 @@ begin
   FHexEdit.Width := 140;
   FHexEdit.Text := FormatHex(FConfig.LastColor.R, FConfig.LastColor.G, FConfig.LastColor.B);
   FHexEdit.OnExit := @HexExit;
+  FHexEdit.OnChange := @HexChanged;
 
   FBrightLabel := TLabel.Create(Self);
   FBrightLabel.Parent := FLightSheet;
@@ -400,8 +426,6 @@ begin
   FSaveBtn.Width := 80; FSaveBtn.Height := 30;
   FSaveBtn.Caption := 'Save';
   FSaveBtn.OnClick := @SaveProfileClick;
-  FDeleteBtn.Caption := 'Delete';
-  FDeleteBtn.OnClick := @DeleteProfileClick;
 
 end;
 
@@ -607,12 +631,13 @@ begin
     // Icon.Assign does not fire the form's SetIcon handler, so the
     // window never receives WM_SETICON and the taskbar shows a generic
     // icon (the tray works because it reads Icon.Handle directly).
-    // Push the icon to the window explicitly.
-    if HandleAllocated then
-    begin
-      SendMessage(Handle, WM_SETICON, 0, Icon.Handle); // small (taskbar)
-      SendMessage(Handle, WM_SETICON, 1, Icon.Handle); // big (title bar)
-    end;
+    // Push the icon to the window explicitly. Force handle allocation
+    // first: at construction time the handle is often not allocated
+    // yet, and the old code then silently skipped the message.
+    if not HandleAllocated then
+      HandleNeeded;
+    SendMessage(Handle, WM_SETICON, 0, Icon.Handle); // small (taskbar)
+    SendMessage(Handle, WM_SETICON, 1, Icon.Handle); // big (title bar)
   finally
     Bmp.Free;
   end;
@@ -632,7 +657,24 @@ begin
 end;
 
 procedure TMainForm.WMDestroy(var Msg: TLMDestroy);
+var
+  Start: QWord;
 begin
+  // Stop the background threads before the form dies: their
+  // Synchronize calls would otherwise block on a dead message pump
+  // (and the settle thread would touch a freed form).
+  if Assigned(FStartupThread) then
+  begin
+    TStartupThread(FStartupThread).FCancel := True;
+    FStartupThread.Terminate;
+  end;
+  if Assigned(FSettleThread) then
+    FSettleThread.Terminate;
+  Start := GetTickCount64;
+  while (GetTickCount64 - Start < 3000) and
+    ((Assigned(FStartupThread) and not FStartupThread.Finished) or
+     (Assigned(FSettleThread) and not FSettleThread.Finished)) do
+    Application.ProcessMessages;
   // Last step before the process exits: kill any OpenRGB server and
   // delete the extracted files. Unconditional (user request).
   ShutdownServer;
@@ -1119,7 +1161,8 @@ begin
       C.Left := 270; C.Top := 186 + I * 28;
       C.Width := 130;
       C.Style := csDropDown;
-      for J := 0 to 74 do // KeyNames entries (hidpp.pas, array[0..73]) - 1 do C.Items.Add(KeyNameAt(J));
+      for J := 0 to KeyNameCount - 1 do
+        C.Items.Add(KeyNameAt(J));
       C.ItemIndex := 0; // 'a'
       FMParamCtl[I] := C;
       ModCaps[0] := 'Ctrl'; ModCaps[1] := 'Shift';
@@ -1896,6 +1939,20 @@ begin
     FHexEdit.Text := FormatHex(UnscaledRgb.R, UnscaledRgb.G, UnscaledRgb.B);
 end;
 
+procedure TMainForm.HexChanged(Sender: TObject);
+var
+  R, G, B: Byte;
+begin
+  // Live wheel sync while typing (the README behaviour). The text is
+  // never rewritten here, so the caret does not jump; HexExit
+  // normalises the text on focus loss.
+  if TryParseHex(FHexEdit.Text, R, G, B) then
+  begin
+    RgbToHsv(R, G, B, FHue, FSat);
+    FPaint.Invalidate;
+  end;
+end;
+
 procedure TMainForm.BrightChange(Sender: TObject);
 begin
   FBrightness := FTrack.Position;
@@ -1933,6 +1990,15 @@ procedure TMainForm.Persist;
 begin
   FConfig.LastColor := UnscaledRgb;
   FConfig.LastBrightness := FBrightness;
+  // Debounced: the timer writes the INI once, 500 ms after the last
+  // change, instead of on every mouse-move of a drag.
+  if Assigned(FSaveTimer) then
+    FSaveTimer.Enabled := True;
+end;
+
+procedure TMainForm.SaveTimerTick(Sender: TObject);
+begin
+  FSaveTimer.Enabled := False;
   FConfig.Save;
 end;
 
@@ -2152,11 +2218,12 @@ begin
         not FConfig.GetDeviceState(DeviceNameForId(FDeviceIds[i]), State) then
         FConfig.SetDeviceState(DeviceNameForId(FDeviceIds[i]), C,
           Round(F * 100.0));
-      FConfig.Save;
       SetLength(Requested, Length(Requested) + 1);
       Requested[Length(Requested) - 1].Id := FDeviceIds[i];
       Requested[Length(Requested) - 1].ModeIdx := ModeIdx;
     end;
+    if Length(Requested) > 0 then
+      FConfig.Save; // once for the whole batch, not per device
     if Length(Requested) = 0 then Exit; // nothing new to apply
     Bad := VerifyModes(Requested);
     if Length(Bad) > 0 then
@@ -2165,17 +2232,26 @@ begin
       try
         for i := 0 to Length(Bad) - 1 do
         begin
-          // Re-apply the device's own stored state (or the same
-          // boot-profile / last-colour fallback as the first pass).
-          if FConfig.GetDeviceState(DeviceNameForId(Bad[i]), State) then
-          begin
-            C := State.Color;
-            F := State.Brightness / 100.0;
-          end
-          else if HaveBoot then
+          // Same order as the first pass: boot profile (with its
+          // per-device snapshot) first, then stored device state,
+          // then the global last colour. The old retry checked the
+          // device state first, so a boot profile could be ignored.
+          if HaveBoot then
           begin
             C := P.Color;
             F := P.Brightness / 100.0;
+            for k := 0 to Length(P.DeviceStates) - 1 do
+              if P.DeviceStates[k].Name = DeviceNameForId(Bad[i]) then
+              begin
+                C := P.DeviceStates[k].Color;
+                F := P.DeviceStates[k].Brightness / 100.0;
+                Break;
+              end;
+          end
+          else if FConfig.GetDeviceState(DeviceNameForId(Bad[i]), State) then
+          begin
+            C := State.Color;
+            F := State.Brightness / 100.0;
           end
           else
           begin
@@ -2269,6 +2345,7 @@ begin
     FStatus.Caption := 'Enter a profile name first.';
     Exit;
   end;
+  ProfileName := SanitizeName(ProfileName);
   FConfig.SetProfile(ProfileName, UnscaledRgb, FBrightness);
   FConfig.LastProfile := ProfileName;
   FConfig.Save;

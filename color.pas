@@ -121,7 +121,9 @@ end;
 
 function FormatHex(R, G, B: Byte): String;
 begin
-  Result := Format('#%02X%02X%02X', [R, G, B]);
+  // IntToHex, not Format('%02X'): this FPC build space-pads %02X
+  // (verified: Format('#%02X%02X%02X',[255,34,0]) -> '#FF22 0').
+  Result := '#' + IntToHex(R, 2) + IntToHex(G, 2) + IntToHex(B, 2);
 end;
 
 end.

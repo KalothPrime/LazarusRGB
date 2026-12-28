@@ -130,6 +130,7 @@ function GetOverlappedResult(hFile: PtrInt; Overlapped: POverlapped;
   var BytesTransferred: Cardinal; Wait: Boolean): Boolean; stdcall; external 'kernel32.dll' name 'GetOverlappedResult';
 function WaitForSingleObject(hHandle: PtrInt; TimeoutMs: Cardinal): Cardinal; stdcall; external 'kernel32.dll' name 'WaitForSingleObject';
 function CancelIoEx(hFile: PtrInt; Overlapped: POverlapped): Boolean; stdcall; external 'kernel32.dll' name 'CancelIoEx';
+function GetTickCount: Cardinal; stdcall; external 'kernel32.dll' name 'GetTickCount';
 function CreateEventW(SecurityAttributes: Pointer; ManualReset, InitialState: Boolean;
   Name: PWideChar): PtrInt; stdcall; external 'kernel32.dll' name 'CreateEventW';
 procedure MySetLastError(ErrCode: Cardinal); stdcall; external 'kernel32.dll' name 'SetLastError';
@@ -166,23 +167,43 @@ function THidDevice.DoRead(Buffer: Pointer; Len: Integer; TimeoutMs: Cardinal): 
 var
   Ov: POverlapped;
   Got: Cardinal;
-  Wr: Cardinal;
+  Deadline: Cardinal;
 begin
+  // Overlapped read with a real timeout: poll for completion in 20 ms
+  // slices until TimeoutMs elapses, then cancel if still incomplete.
+  // (The old code blocked forever in GetOverlappedResult(Wait=True)
+  // and ignored TimeoutMs entirely.)
   Result := 0;
   Ov := NewOverlapped;
   try
-    if ReadFile(FHandle, Buffer, Len, Wr, Ov) then
+    if ReadFile(FHandle, Buffer, Len, Got, Ov) then
     begin
       // Completed synchronously: event is NOT signaled, just collect result.
       if GetOverlappedResult(FHandle, Ov, Got, False) then
         Result := Integer(Got);
     end
-    else if MyGetLastError = 997 then // ERROR_IO_PENDING: block on the I/O itself
+    else if MyGetLastError = 997 then // ERROR_IO_PENDING
     begin
-      if GetOverlappedResult(FHandle, Ov, Got, True) then
+      // This driver often completes the I/O without signalling the
+      // overlapped event, so poll for completion in slices instead of
+      // trusting the event alone; the old single full-length wait lost
+      // responses that arrived just after the completion check.
+      Deadline := GetTickCount + TimeoutMs;
+      repeat
+        if WaitForSingleObject(Ov^.hEvent, 20) = WAIT_OBJECT_0 then
+          Break;
+        if GetOverlappedResult(FHandle, Ov, Got, False) then
+          Break;
+      until Integer(GetTickCount - Deadline) >= 0;
+      if GetOverlappedResult(FHandle, Ov, Got, False) then
         Result := Integer(Got)
       else
-        DbgLog('DoRead: pending GetOverlappedResult failed err=' + IntToStr(MyGetLastError));
+      begin
+        CancelIoEx(FHandle, Ov);
+        // The cancelled I/O may still have completed with data: keep it.
+        if GetOverlappedResult(FHandle, Ov, Got, True) and (Got > 0) then
+          Result := Integer(Got);
+      end;
     end;
   finally
     CloseHandle(Ov^.hEvent);
@@ -250,32 +271,6 @@ end;
 function THidDevice.WriteReport(Buffer: Pointer; Len: Integer): Integer;
 begin
   Result := DoWrite(Buffer, Len, 1000);
-end;
-
-function InterfacePath(DeviceInfoSet: PtrInt; const Iface: TSpDeviceInterfaceData): String;
-var
-  RequiredSize: Cardinal;
-  Buf: Pointer;
-  Detail: packed record
-    cbSize: Cardinal;
-    DevicePath: array[0..1023] of WideChar;
-  end;
-begin
-  Result := '';
-  RequiredSize := 0;
-  MySetLastError(0);
-  // First call fails with ERROR_INSUFFICIENT_BUFFER and sets RequiredSize.
-  SetupDiGetDeviceInterfaceDetailW(DeviceInfoSet, Iface, nil, 0, RequiredSize, nil);
-  if RequiredSize < SizeOf(Detail) then
-    RequiredSize := SizeOf(Detail);
-  Buf := AllocMem(RequiredSize);
-  try
-    PCardinal(Buf)^ := RequiredSize;
-    if SetupDiGetDeviceInterfaceDetailW(DeviceInfoSet, Iface, Buf, RequiredSize, RequiredSize, nil) then
-      Result := WideString(PWideChar(Pointer(PtrInt(Buf) + SizeOf(Cardinal))));
-  finally
-    FreeMem(Buf);
-  end;
 end;
 
 procedure EnumerateAllHidInternal(Vid, Pid: Word; var OutList: THidInfoArray); forward;
@@ -458,9 +453,9 @@ begin
               CapsStatus := HidP_GetCaps(Preparsed, Pointer(@RawCaps));
               if CapsStatus <> 0 then
                 WriteLn(Dbg, Format('  GetCaps status=%d (ignored) on %s', [CapsStatus, Path]));
-              Caps.Usage := PWord(@RawCaps)^;
-              Caps.UsagePage := PWord(@RawCaps + 2)^;
-              Caps.OutputReportByteLength := PWord(@RawCaps + 6)^;
+              Caps.Usage := PWord(PByte(@RawCaps))^;
+              Caps.UsagePage := PWord(PByte(@RawCaps) + 2)^;
+              Caps.OutputReportByteLength := PWord(PByte(@RawCaps) + 6)^;
             except
               WriteLn(Dbg, '  GetCaps AV on ' + Path);
               Continue;
@@ -488,9 +483,14 @@ begin
     WriteLn(Dbg, Format('counts: path=%d open=%d attr=%d caps=%d out=%d',
       [PathCount, OpenCount, AttrCount, CapsCount, Length(OutList)]));
     CloseFile(Dbg);
-    // NOTE: Free calls removed 2026-12-25 — an AV was raised in cleanup here
-    // (suspected TRegistry destructor after key navigation); leak is once per
-    // enumeration and harmless for this tool's lifetime.
+    // Close the last navigated subkey before tearing down: the old
+    // code leaked Reg/ClassKeys/PathNames because an AV was raised in
+    // cleanup with keys still open. Freeing in reverse creation order
+    // with the subkey closed avoids it.
+    Reg.CloseKey;
+    PathNames.Free;
+    ClassKeys.Free;
+    Reg.Free;
   end;
 end;
 

@@ -11,7 +11,7 @@ interface
 
 uses Classes, SysUtils, wsock;
 
-function EnsureServer(out ErrorMsg: String): Boolean;
+function EnsureServer(out ErrorMsg: String; const AbortFlag: PBoolean = nil): Boolean;
 // Kill any running OpenRGB server and delete the extracted files.
 // Unconditional on exit (user request): even if the server predates
 // this app run. Best-effort; failures are ignored.
@@ -20,16 +20,6 @@ procedure ShutdownServer;
 implementation
 
 uses Windows;
-
-type
-  TStringArray = array of String;
-
-function ZipCandidates: TStringArray;
-begin
-  SetLength(Result, 2);
-  Result[0] := ExtractFilePath(ParamStr(0)) + '..\..\rgbtool\assets\openrgb-server.zip';
-  Result[1] := '..\rgbtool\assets\openrgb-server.zip';
-end;
 
 // Quote one command-line argument per the MSVCRT/CommandLineToArgvW
 // rules: wrap in double quotes and escape embedded quotes (and
@@ -70,7 +60,7 @@ function RunHiddenCommand(const Exe: String; const Args: array of String; Wait: 
 var
   SI: TStartupInfoW;
   PI: TProcessInformation;
-  CmdLine: WideString;
+  CmdLine: String;
   i: Integer;
 begin
   Result := False;
@@ -82,7 +72,7 @@ begin
   // nil application name: the first quoted token of CmdLine is used.
   // Passing a WideString(Exe) temporary here made CreateProcessW fail
   // with ERROR_FILE_NOT_FOUND.
-  if CreateProcessW(nil, PWideChar(CmdLine), nil, nil, False,
+  if CreateProcessW(nil, PWideChar(WideString(CmdLine)), nil, nil, False,
     CREATE_NO_WINDOW, nil, nil, SI, PI) then
   begin
     if Wait then
@@ -94,12 +84,29 @@ begin
 end;
 
 function ExtractZip(const ZipPath, DestDir: String): Boolean;
+var
+  QZip, QDest: String;
+
+  function Sq(const S: String): String; // single-quote for PowerShell
+  var
+    I: Integer;
+  begin
+    Result := '';
+    for I := 1 to Length(S) do
+      if S[I] = '''' then
+        Result := Result + ''''''
+      else
+        Result := Result + S[I];
+  end;
+
 begin
   ForceDirectories(DestDir);
+  QZip := Sq(ZipPath);
+  QDest := Sq(DestDir);
   Result := RunHiddenCommand('powershell.exe',
     ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden',
-     '-Command', 'Expand-Archive -Force ' + #39 + ZipPath + #39 + ' ' +
-     #39 + DestDir + #39], True);
+     '-Command', 'Expand-Archive -Force ' + #39 + QZip + #39 + ' ' +
+     #39 + QDest + #39], True);
 end;
 
 // Write the embedded server zip (resource 1, RCDATA) to %TEMP% so
@@ -143,9 +150,9 @@ end;
 
 
 
-function EnsureServer(out ErrorMsg: String): Boolean;
+function EnsureServer(out ErrorMsg: String; const AbortFlag: PBoolean): Boolean;
 var
-  i, Waited: Integer;
+  Waited: Integer;
   ZipPath, DestDir, ExePath: String;
 begin
   Result := False;
@@ -158,33 +165,22 @@ begin
   ExePath := DestDir + '\OpenRGB.exe';
   if not FileExists(ExePath) then
   begin
-    // Embedded zip first (single-file build); disk zip as fallback.
+    // Embedded zip is the only source in the standalone build.
     ZipPath := GetTempDir(False) + 'lazarexp\openrgb-server.zip';
-    if ExtractEmbeddedZip(ZipPath) and ExtractZip(ZipPath, DestDir) then
-    else
+    if not ExtractEmbeddedZip(ZipPath) then
     begin
-      ZipPath := '';
-      for i := 0 to Length(ZipCandidates) - 1 do
-        if FileExists(ZipCandidates[i]) then
-        begin
-          ZipPath := ZipCandidates[i];
-          Break;
-        end;
-      if ZipPath = '' then
-      begin
-        // Last resort: the Rust tool's extraction, if it exists.
-        ExePath := GetTempDir(False) + 'rgbtool\openrgb\OpenRGB.exe';
-        if not FileExists(ExePath) then
-        begin
-          ErrorMsg := 'OpenRGB server zip not found (expected ..\rgbtool\assets\openrgb-server.zip)';
-          Exit;
-        end;
-      end
-      else if not ExtractZip(ZipPath, DestDir) then
-      begin
-        ErrorMsg := 'Failed to extract OpenRGB server zip';
-        Exit;
-      end;
+      ErrorMsg := 'Embedded OpenRGB server zip missing from the exe';
+      Exit;
+    end;
+    if not ExtractZip(ZipPath, DestDir) then
+    begin
+      ErrorMsg := 'Failed to extract OpenRGB server zip';
+      Exit;
+    end;
+    if not FileExists(ExePath) then
+    begin
+      ErrorMsg := 'OpenRGB.exe missing after extraction (bad zip?)';
+      Exit;
     end;
   end;
   // Launch detached; wait up to 20s for the port.
@@ -196,6 +192,11 @@ begin
   Waited := 0;
   while Waited < 20 do
   begin
+    if (AbortFlag <> nil) and AbortFlag^ then
+    begin
+      ErrorMsg := 'Server start aborted';
+      Exit;
+    end;
     if PortOpen('127.0.0.1', 6742, 1) then Exit(True);
     Sleep(1000);
     Inc(Waited);

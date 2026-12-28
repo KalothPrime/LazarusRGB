@@ -194,6 +194,8 @@ function MacroFits(const Steps: TMacroStepArray; Offset, SectorSize: Integer): B
 // UI shows names ("a", "A", "ctrl+alt+del"); HID++ wire uses usage codes.
 // Uppercase letters and shifted symbols add Shift automatically.
 function KeyUsage(const Name: String): Byte; // 0 = not found
+function KeyNameCount: Integer; // number of entries in the KeyNames table
+function KeyNameAt(I: Integer): String; // human name for KeyNames[I]
 function ParseKeyCombo(const Text: String; out Mods, Key: Byte): Boolean;
 function KeyStepToString(Mods, Key: Byte): String;
 function ParseKeyArg(const Tok: String; out Mods, Key: Byte): Boolean;
@@ -287,6 +289,13 @@ begin
       for I := 0 to Length(List) - 1 do
         if (List[I].UsagePage = $FF00) and (List[I].Usage = 2) then
         begin
+          // Free any handle from a previous failed attempt: overwriting
+          // FDev without freeing leaked one handle per retry.
+          if Assigned(FDev) then
+          begin
+            FDev.Free;
+            FDev := nil;
+          end;
           FDev := OpenHid(List[I]);
           FFeatures.FeatureSet := GetFeature($0001, 0);
           FFeatures.LedEffects := GetFeature($8070, 0);
@@ -322,6 +331,7 @@ var
   E: THidppError;
   Deadline: Cardinal;
 begin
+  Result := nil;
   FillChar(Pkt, SizeOf(Pkt), 0);
   Pkt[0] := ReportLong;
   Pkt[1] := DevIdx;
@@ -362,6 +372,7 @@ function TMouseHidpp.Request(Feature, FunctionNo: Byte; const Params: array of B
 var
   Swid: Byte;
 begin
+  Result := nil;
   Swid := NextSwid;
   try
     Result := Attempt(Feature, FunctionNo, Swid, Params, What);
@@ -568,6 +579,7 @@ var
   P: TBytes;
   R: TBytes;
 begin
+  Result := nil;
   SetLength(P, 4);
   P[0] := Byte(Sector shr 8); P[1] := Byte(Sector);
   P[2] := Byte(Offset shr 8); P[3] := Byte(Offset);
@@ -582,6 +594,7 @@ var
   Size, Off, Start, N: Integer;
   Chunk: TBytes;
 begin
+  Result := nil;
   Size := FDesc.SectorSize;
   if Size = 0 then raise Exception.Create('sector_size unknown');
   SetLength(Result, Size);
@@ -680,6 +693,7 @@ end;
 
 function TMouseHidpp.Status: TMouseStatus;
 begin
+  Result := Default(TMouseStatus);
   FillChar(Result, SizeOf(Result), 0);
   try
     Result.Fw := FwVersion;
@@ -734,6 +748,7 @@ end;
 
 function BindingEncode(const Bnd: TBinding): TBytes;
 begin
+  Result := nil;
   SetLength(Result, 4);
   case Bnd.Kind of
     bkDisabled: Result := [$FF, $FF, $FF, $FF];
@@ -873,6 +888,7 @@ function ProfileLedBlock(const P: TProfile; I: Byte): TBytes;
 var
   O: Integer;
 begin
+  Result := nil;
   if I = 0 then O := OffLed0 else O := OffLed1;
   SetLength(Result, 11);
   Move(P.Raw[O], Result[0], 11);
@@ -1102,6 +1118,7 @@ function KeyNameForUsage(Usage: Byte): String;
 var
   i: Integer;
 begin
+  Result := '';
   for i := 0 to 73 do
     if KeyNames[i].Usage = Usage then
     begin
@@ -1161,8 +1178,22 @@ begin
     if KeyAliases[I].Name = N then Exit(KeyAliases[I].Usage);
 end;
 
+function KeyNameCount: Integer;
+begin
+  Result := High(KeyNames) + 1;
+end;
+
+function KeyNameAt(I: Integer): String;
+begin
+  if (I >= 0) and (I <= High(KeyNames)) then
+    Result := KeyNames[I].Name
+  else
+    Result := '';
+end;
+
 function ModBit(const Name: String): Byte;
 begin
+  Result := 0;
   if (Name = 'ctrl') or (Name = 'control') then Result := $01
   else if Name = 'shift' then Result := $02
   else if (Name = 'alt') or (Name = 'altgr') then Result := $04
@@ -1176,6 +1207,7 @@ end;
 
 function ShiftedSymbol(C: Char): Byte;
 begin
+  Result := 0;
   case C of
     '!': Result := $1E; '@': Result := $1F; '#': Result := $20;
     '$': Result := $21; '%': Result := $22; '^': Result := $23;
@@ -1264,6 +1296,7 @@ end;
 
 function ShiftOnlyChar(U: Byte): Char;
 begin
+  Result := #0;
   if (U >= $04) and (U <= $1D) then Exit(Chr(Ord('A') + U - $04));
   case U of
     $1E: Result := '!'; $1F: Result := '@'; $20: Result := '#';
@@ -1282,6 +1315,7 @@ function UsageToName(U: Byte): String;
 var
   I: Integer;
 begin
+  Result := '';
   if (U >= $3A) and (U <= $45) then Exit('f' + IntToStr(U - $3A + 1));
   if (U >= $68) and (U <= $73) then Exit('f' + IntToStr(U - $68 + 13));
   if (U >= $59) and (U <= $61) then Exit('kp' + IntToStr(U - $59 + 1));

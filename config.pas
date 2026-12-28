@@ -84,6 +84,10 @@ type
     property Profiles: TProfileArray read FProfiles;
   end;
 
+function SanitizeName(const S: String): String;
+// Strips characters that would break INI section headers; used for
+// profile/device/macro names before they are stored.
+
 implementation
 
 constructor TAppConfig.Create;
@@ -137,6 +141,25 @@ begin
   Result := IntToHex(C.R, 2) + IntToHex(C.G, 2) + IntToHex(C.B, 2);
 end;
 
+// Names end up as INI section headers ([profile <name>], [device <name>]),
+// so they must not contain the characters that would break the format.
+function SanitizeName(const S: String): String;
+var
+  I: Integer;
+  C: Char;
+begin
+  Result := '';
+  for I := 1 to Length(S) do
+  begin
+    C := S[I];
+    if (C in ['[', ']', '=', ';', '#']) or (Ord(C) < 32) then
+      Continue; // drop format-breaking characters
+    Result := Result + C;
+  end;
+  Result := Trim(Result);
+  if Result = '' then Result := 'unnamed';
+end;
+
 procedure TAppConfig.Load;
 var
   Lines: TStringList;
@@ -145,6 +168,10 @@ var
   C: TRgb;
   B: Integer;
 begin
+  // Start from empty: Load must be idempotent on one instance.
+  FProfiles := nil;
+  FDeviceStates := nil;
+  FMacroNames := nil;
   if not FileExists(FPath) then Exit;
   Lines := TStringList.Create;
   try
@@ -353,13 +380,15 @@ end;
 procedure TAppConfig.SetProfile(const Name: String; Color: TRgb; Brightness: Integer);
 var
   i, j: Integer;
+  Clean: String;
 begin
-  i := FindProfile(Name);
+  Clean := SanitizeName(Name);
+  i := FindProfile(Clean);
   if i < 0 then
   begin
     SetLength(FProfiles, Length(FProfiles) + 1);
     i := Length(FProfiles) - 1;
-    FProfiles[i].Name := Name;
+    FProfiles[i].Name := Clean;
   end;
   FProfiles[i].Color := Color;
   FProfiles[i].Brightness := Brightness;
@@ -387,16 +416,18 @@ end;
 procedure TAppConfig.SetMacroName(Sector: Word; const Name: String);
 var
   i: Integer;
+  Clean: String;
 begin
+  Clean := SanitizeName(Name);
   for i := 0 to Length(FMacroNames) - 1 do
     if FMacroNames[i].Sector = Sector then
     begin
-      FMacroNames[i].Name := Name;
+      FMacroNames[i].Name := Clean;
       Exit;
     end;
   SetLength(FMacroNames, Length(FMacroNames) + 1);
   FMacroNames[Length(FMacroNames) - 1].Sector := Sector;
-  FMacroNames[Length(FMacroNames) - 1].Name := Name;
+  FMacroNames[Length(FMacroNames) - 1].Name := Clean;
 end;
 
 procedure TAppConfig.DeleteMacroName(Sector: Word);
@@ -447,13 +478,15 @@ end;
 procedure TAppConfig.SetDeviceState(const Name: String; Color: TRgb; Brightness: Integer);
 var
   i: Integer;
+  Clean: String;
 begin
-  i := FindDeviceState(Name);
+  Clean := SanitizeName(Name);
+  i := FindDeviceState(Clean);
   if i < 0 then
   begin
     SetLength(FDeviceStates, Length(FDeviceStates) + 1);
     i := Length(FDeviceStates) - 1;
-    FDeviceStates[i].Name := Name;
+    FDeviceStates[i].Name := Clean;
   end;
   FDeviceStates[i].Color := Color;
   FDeviceStates[i].Brightness := Brightness;
