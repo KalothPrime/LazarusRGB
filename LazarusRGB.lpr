@@ -20,6 +20,8 @@ function CreateMutexW(SecurityAttributes: Pointer; InitialOwner: Boolean;
 function GetLastError: Cardinal; stdcall; external 'kernel32.dll' name 'GetLastError';
 function MessageBoxW(Window: Pointer; Text, Caption: PWideChar;
   Flags: Cardinal): Integer; stdcall; external 'user32.dll' name 'MessageBoxW';
+function ExitProcess(uExitCode: Cardinal): Integer; stdcall;
+  external 'kernel32.dll' name 'ExitProcess';
 
 var
   InstanceMutex: Pointer;
@@ -68,4 +70,9 @@ begin
       if ParamStr(i) = '--tray' then
         Application.ShowMainForm := False;
   Application.Run;
+  // LCL's finalization intermittently access-violates on shutdown
+  // (Screen / combo-box string-list teardown). WMDestroy has already
+  // stopped the server and flushed the config save, so skip finalization
+  // entirely and leave the process cleanly.
+  ExitProcess(0);
 end.

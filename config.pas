@@ -58,6 +58,7 @@ type
     FLastProfile: String;
     FBootProfile: String;
     FDebugLogging: Boolean;
+    FAdvMouseButtons: Boolean;
     FProfiles: array of TProfileRec;
     FMacroNames: TMacroNameArray;
     FDeviceStates: TDeviceStateArray;
@@ -81,6 +82,7 @@ type
     property LastProfile: String read FLastProfile write FLastProfile;
     property BootProfile: String read FBootProfile write FBootProfile;
     property DebugLogging: Boolean read FDebugLogging write FDebugLogging;
+    property AdvMouseButtons: Boolean read FAdvMouseButtons write FAdvMouseButtons;
     property Profiles: TProfileArray read FProfiles;
   end;
 
@@ -98,6 +100,7 @@ begin
   FLastProfile := '';
   FBootProfile := '';
   FDebugLogging := False;
+  FAdvMouseButtons := False;
   FProfiles := nil;
   FMacroNames := nil;
   FDeviceStates := nil;
@@ -204,6 +207,9 @@ begin
           FBootProfile := Value
         else if Key = 'debug_logging' then
           FDebugLogging := (LowerCase(Value) = 'true') or (Value = '1') or
+            (LowerCase(Value) = 'yes')
+        else if Key = 'adv_mouse_buttons' then
+          FAdvMouseButtons := (LowerCase(Value) = 'true') or (Value = '1') or
             (LowerCase(Value) = 'yes');
       end
       else if Pos('profile ', Section) = 1 then
@@ -337,6 +343,7 @@ begin
     Lines.Add('last_profile=' + FLastProfile);
     Lines.Add('boot_profile=' + FBootProfile);
     if FDebugLogging then Lines.Add('debug_logging=true') else Lines.Add('debug_logging=false');
+    if FAdvMouseButtons then Lines.Add('adv_mouse_buttons=true') else Lines.Add('adv_mouse_buttons=false');
     for i := 0 to Length(FProfiles) - 1 do
     begin
       Lines.Add('');

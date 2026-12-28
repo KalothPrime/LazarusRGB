@@ -45,6 +45,7 @@ type
     FMModChecks: array[0..10, 0..3] of TCheckBox; // Ctrl/Shift/Alt/Win
     FMBtnChecks: array[0..10, 0..4] of TCheckBox; // L/R/M/Back/Fwd
     FMBtnHex: array[0..10] of TEdit;              // full-mask override
+    FAdvBtnCheck: TCheckBox;                      // Settings: show hex boxes
     FMMacroList: TListBox;
     FMMacroNameEdit: TEdit;
     FMacroCountLabel: TLabel;
@@ -89,6 +90,7 @@ type
     procedure BootCheckChange(Sender: TObject);
     procedure BootComboChange(Sender: TObject);
     procedure DebugCheckChange(Sender: TObject);
+    procedure AdvBtnCheckChange(Sender: TObject);
     function AutoRunRegistered: Boolean;
     procedure SetAutoRun(TurnOn: Boolean);
     procedure WMSysCommand(var Msg: TLMSysCommand); message LM_SYSCOMMAND;
@@ -122,6 +124,7 @@ type
     procedure RebuildMacroList;
     procedure RefreshMouseStatus;
     procedure BuildRowParam(I: Integer);
+    procedure ShowMouseTabControls;
     procedure SetRowParamFromBinding(I: Integer; const B: TBinding);
     function RowBinding(I: Integer; out B: TBinding): Boolean;
     procedure BuildWheel;
@@ -435,6 +438,7 @@ end;
 procedure TMainForm.BuildSettings;
 var
   L: TLabel;
+  I: Integer;
 begin
   L := TLabel.Create(Self);
   L.Parent := FSettingsSheet;
@@ -476,16 +480,28 @@ begin
 
   FSettingsStatus := TLabel.Create(Self);
   FSettingsStatus.Parent := FSettingsSheet;
-  FSettingsStatus.Left := 10; FSettingsStatus.Top := 158;
+  FSettingsStatus.Left := 10; FSettingsStatus.Top := 186;
   FSettingsStatus.Width := 640; FSettingsStatus.Height := 18;
   FSettingsStatus.Caption := 'Tip: the app minimises to the system tray.';
 
   L := TLabel.Create(Self);
   L.Parent := FSettingsSheet;
-  L.Left := 10; L.Top := 186;
+  L.Left := 10; L.Top := 214;
   L.Width := 300; L.Height := 18;
   L.Font.Color := clGray;
   L.Caption := 'Version ' + AppVersion;
+
+  FAdvBtnCheck := TCheckBox.Create(Self);
+  FAdvBtnCheck.Parent := FSettingsSheet;
+  FAdvBtnCheck.Left := 10; FAdvBtnCheck.Top := 156;
+  FAdvBtnCheck.Width := 360; FAdvBtnCheck.Height := 24;
+  FAdvBtnCheck.Caption := 'Mouse button advanced configuration';
+  FAdvBtnCheck.Checked := FConfig.AdvMouseButtons;
+  FAdvBtnCheck.OnClick := @AdvBtnCheckChange;
+  // Rows built before this point got hidden hex boxes; sync them now.
+  for I := 0 to 10 do
+    if Assigned(FMBtnHex[I]) then
+      FMBtnHex[I].Visible := FAdvBtnCheck.Checked;
 end;
 
 procedure TMainForm.SelectComboItemByText(C: TComboBox;
@@ -548,6 +564,21 @@ begin
     FSettingsStatus.Caption := 'Debug logging on — log files will be written next to the exe.'
   else
     FSettingsStatus.Caption := 'Debug logging off.';
+end;
+
+procedure TMainForm.AdvBtnCheckChange(Sender: TObject);
+var
+  I: Integer;
+begin
+  FConfig.AdvMouseButtons := FAdvBtnCheck.Checked;
+  FConfig.Save;
+  for I := 0 to 10 do
+    if Assigned(FMBtnHex[I]) then
+      FMBtnHex[I].Visible := FAdvBtnCheck.Checked;
+  if FAdvBtnCheck.Checked then
+    FSettingsStatus.Caption := 'Advanced mouse-button configuration on — hex mask boxes shown on the Mouse tab.'
+  else
+    FSettingsStatus.Caption := 'Advanced mouse-button configuration off.';
 end;
 
 function TMainForm.AutoRunRegistered: Boolean;
@@ -685,6 +716,8 @@ begin
     ((Assigned(FStartupThread) and not FStartupThread.Finished) or
      (Assigned(FSettleThread) and not FSettleThread.Finished)) do
     Application.ProcessMessages;
+  // Flush any pending debounced config save before the process goes.
+  FConfig.Save;
   // Last step before the process exits: kill any OpenRGB server and
   // delete the extracted files. Unconditional (user request).
   ShutdownServer;
@@ -959,6 +992,22 @@ begin
   FMLedBakeBtn.Width := 160; FMLedBakeBtn.Height := 30;
   FMLedBakeBtn.Caption := 'Bake Lighting colour';
   FMLedBakeBtn.OnClick := @MouseLedBakeClick;
+
+  // Only the connect button and the status lines show until the mouse
+  // connects; everything else appears on a successful connect.
+  for K := 0 to FMouseSheet.ControlCount - 1 do
+    if (FMouseSheet.Controls[K] <> TObject(FMStatus)) and
+       (FMouseSheet.Controls[K] <> TObject(FMConnectBtn)) and
+       (FMouseSheet.Controls[K] <> TObject(FMLog)) then
+      FMouseSheet.Controls[K].Visible := False;
+end;
+
+procedure TMainForm.ShowMouseTabControls;
+var
+  K: Integer;
+begin
+  for K := 0 to FMouseSheet.ControlCount - 1 do
+    FMouseSheet.Controls[K].Visible := True;
 end;
 
 function MousePresetUsage(const Name: String): Byte;
@@ -1017,6 +1066,7 @@ begin
     FMouse.Open;
     LogConnect('connect OK');
     FMLog.Caption := 'Mouse connected.';
+    ShowMouseTabControls;
     RefreshMouseStatus;
     MouseLoadClick(nil);
     MacroScanClick(nil); // populate the macro list from the mouse itself
@@ -1181,6 +1231,7 @@ begin
       FMBtnHex[I].Left := 570; FMBtnHex[I].Top := 186 + I * 28;
       FMBtnHex[I].Width := 70;
       FMBtnHex[I].Text := '';
+      FMBtnHex[I].Visible := (FAdvBtnCheck <> nil) and FAdvBtnCheck.Checked;
       FMBtnHex[I].Hint := 'Full button mask (e.g. 0003 = L+R). Leave empty to use the checkboxes.';
     end;
     4: // Key: key-name dropdown + modifier checkboxes.
@@ -1313,7 +1364,9 @@ begin
     3:
     begin
       B.Kind := bkMouse;
-      Hex := Trim(FMBtnHex[I].Text);
+      Hex := '';
+      if FAdvBtnCheck.Checked then
+        Hex := Trim(FMBtnHex[I].Text);
       if Hex <> '' then
       begin
         // Full-mask override (e.g. 0003 = L+R); 0x/$ prefix optional.
