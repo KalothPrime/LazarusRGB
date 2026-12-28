@@ -3,7 +3,7 @@
 > A single desktop tool to control RGB lighting on every device in the PC (mouse, GPU, CPU cooler, motherboard headers/fans) with a colour-picker wheel, hex-code input, brightness, saved profiles and all-devices sync — replacing (disabling) the current vendor apps. No animation modes: static colour only.
 
 - **Last updated:** 2026-12-28
-- **Status:** published — v1.05 on GitHub (KalothPrime/LazarusRGB)
+- **Status:** published — v1.06 on GitHub (KalothPrime/LazarusRGB)
 - **Owner machine path:** C:\AI Projects\LazarusRGB
 - **Note:** split 2026-12-26 from the `LEDs and mouse` monorepo folder
   (Rust `rgbtool\` and Python `app\` versions survive only in the
@@ -477,6 +477,19 @@ Chronological log of what has been done and decided. Keep entries short
   macro, doublesim) built with `lazbuild --build-mode=WithTests
   --opt=-dWITH_TESTS`. Both modes build 0 errors / 0 warnings; all five tests
   pass. Commits `a603110` + `cfb10ce` (rebased onto `f106a18`). Tag `1.05`.
+- 2026-12-28 — **Release 1.06** (Settings/mouse UX + shutdown fix). Plain-
+  language changes: the app version now shows greyed at the bottom of the
+  Settings tab (`version.pas`, bumped by the release procedure); mouse-button
+  bindings use L/R/M/Back/Fwd checkboxes (combinations allowed) with the hex
+  mask kept as an override hidden behind a new "Mouse button advanced
+  configuration" toggle on the Settings tab (persisted as `adv_mouse_buttons`);
+  Settings tab order fixed (toggle under debug logging, status line and
+  version always last); the Mouse tab shows only Connect/status/log until a
+  mouse connects; closing the window no longer risks an intermittent LCL
+  finalization access violation — `WMDestroy` flushes the config save and the
+  lpr ends with `ExitProcess(0)`, skipping LCL teardown. Both modes build
+  0 errors / 0 warnings; all five tests pass; four automated close cycles
+  exit 0 with no dialog. Commits `8c763aa` + `8af4157`. Tag `1.06`.
 
 ## Next steps / plan
 
