@@ -2,8 +2,8 @@
 
 > A single desktop tool to control RGB lighting on every device in the PC (mouse, GPU, CPU cooler, motherboard headers/fans) with a colour-picker wheel, hex-code input, brightness, saved profiles and all-devices sync — replacing (disabling) the current vendor apps. No animation modes: static colour only.
 
-- **Last updated:** 2026-12-27
-- **Status:** published — v1.0 on GitHub (KalothPrime/LazarusRGB)
+- **Last updated:** 2026-12-28
+- **Status:** published — v1.05 on GitHub (KalothPrime/LazarusRGB)
 - **Owner machine path:** C:\AI Projects\LazarusRGB
 - **Note:** split 2026-12-26 from the `LEDs and mouse` monorepo folder
   (Rust `rgbtool\` and Python `app\` versions survive only in the
@@ -462,6 +462,21 @@ Chronological log of what has been done and decided. Keep entries short
   `release\LazarusRGB.exe` synced. Pre-change backup: branch/tag
   `backup/pre-dropdown-lock-77434aa` + `backup/` file copies.
   Commit `25a4a96`. Local only — not pushed, no new GitHub release.
+- 2026-12-28 — **Release 1.05** (full codebase review + fixes). Plain-language
+  changes: the mouse no longer fails to connect (HID reads now poll in 20 ms
+  slices — this driver often completes I/O without signalling the event, which
+  caused `getFeature: timeout`); closing the app during startup or the settle
+  refresh no longer hangs or crashes (those threads are now owned by the form
+  and terminated on close); profile/device/macro names are sanitised before
+  they reach the INI; INI saves are debounced (500 ms) instead of rewriting on
+  every mouse-move; a second launch now shows "already running" instead of
+  fighting over the server; the embedded OpenRGB server is verified after
+  extraction and the dead rgbtool fallback removed; the Lighting wheel paints
+  via a scanline buffer (fast) and the taskbar icon renders correctly. Test
+  suite extracted to `tests.pas` (5 headless tests: hexcheck, settings, name,
+  macro, doublesim) built with `lazbuild --build-mode=WithTests
+  --opt=-dWITH_TESTS`. Both modes build 0 errors / 0 warnings; all five tests
+  pass. Commits `bfd0576` + docs. Tag `1.05`.
 
 ## Next steps / plan
 
