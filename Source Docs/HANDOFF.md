@@ -476,7 +476,7 @@ Chronological log of what has been done and decided. Keep entries short
   suite extracted to `tests.pas` (5 headless tests: hexcheck, settings, name,
   macro, doublesim) built with `lazbuild --build-mode=WithTests
   --opt=-dWITH_TESTS`. Both modes build 0 errors / 0 warnings; all five tests
-  pass. Commits `bfd0576` + docs. Tag `1.05`.
+  pass. Commits `a603110` + `cfb10ce` (rebased onto `f106a18`). Tag `1.05`.
 
 ## Next steps / plan
 
